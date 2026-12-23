@@ -1,0 +1,634 @@
+/// Bloodboard: a tiny kanban board built on http.App, server-rendered HTML,
+/// and sql + sql.sqlite. No npm, no client framework.
+namespace bloodboard
+
+const SCHEMA_SQL: str = "CREATE TABLE IF NOT EXISTS cards(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', priority INTEGER NOT NULL DEFAULT 1, col INTEGER NOT NULL DEFAULT 0, ord INTEGER NOT NULL DEFAULT 0)"
+
+const PAGE_OPEN: str = r###"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Bloodboard</title>
+<style>
+  :root {
+    --bg: #0c0d11;
+    --panel: #14161c;
+    --panel-2: #191b23;
+    --line: #262935;
+    --line-strong: #333747;
+    --text: #eaebf0;
+    --muted: #8e93a8;
+    --accent: #e5484d;
+    --accent-2: #ff7377;
+    --green: #3dd68c;
+    --amber: #f5a524;
+    --blue: #6aa6ff;
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body {
+    margin: 0;
+    padding: 36px 20px 72px;
+    background:
+      radial-gradient(900px 480px at 12% -10%, #3a1014 0%, transparent 60%),
+      radial-gradient(800px 420px at 95% 0%, #131a33 0%, transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  main { width: 100%; max-width: 1180px; margin: 0 auto; }
+  .top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 26px;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .mark {
+    width: 40px; height: 40px; border-radius: 13px; flex: 0 0 auto;
+    background: radial-gradient(circle at 32% 26%, #ffb0b2 0%, #e5484d 42%, #8e1419 100%);
+    box-shadow: 0 0 26px #e5484d55, inset 0 1px 0 #ffffff40;
+  }
+  h1 { margin: 0; font-size: 25px; font-weight: 680; letter-spacing: -0.03em; }
+  .sub { margin: 1px 0 0; color: var(--muted); font-size: 12.5px; }
+  .stats { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .stat {
+    display: inline-flex; align-items: baseline; gap: 5px;
+    padding: 6px 12px; border-radius: 999px;
+    background: #171920cc; border: 1px solid var(--line);
+    color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums;
+  }
+  .stat strong { color: var(--text); font-size: 13px; font-weight: 650; }
+  .ghost {
+    padding: 7px 13px; border-radius: 999px; cursor: pointer;
+    background: transparent; border: 1px solid var(--line-strong);
+    color: var(--muted); font: inherit; font-size: 12px; font-weight: 550;
+    transition: color .15s, border-color .15s, background .15s;
+  }
+  .ghost:hover { color: #ffb3b5; border-color: #6b2a2e; background: #e5484d12; }
+  .board {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .column {
+    display: flex; flex-direction: column; gap: 11px;
+    min-height: 230px; padding: 14px;
+    background: linear-gradient(180deg, #16181f 0%, #12141a 100%);
+    border: 1px solid var(--line);
+    border-top: 3px solid var(--col-tint, var(--line-strong));
+    border-radius: 16px;
+    box-shadow: 0 18px 40px #00000035;
+  }
+  .column.col-0 { --col-tint: #5a6078; }
+  .column.col-1 { --col-tint: var(--amber); }
+  .column.col-2 { --col-tint: var(--green); }
+  .col-head { display: flex; align-items: center; justify-content: space-between; }
+  .col-head h2 {
+    margin: 0; font-size: 12.5px; font-weight: 650;
+    letter-spacing: 0.09em; text-transform: uppercase; color: var(--col-tint, var(--muted));
+  }
+  .count {
+    min-width: 24px; text-align: center; padding: 1px 8px; border-radius: 999px;
+    background: #ffffff0b; border: 1px solid #ffffff12;
+    color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums;
+  }
+  .cards { display: flex; flex-direction: column; gap: 10px; }
+  .empty {
+    margin: 2px 0 4px; padding: 14px 10px; text-align: center;
+    color: #6f7489; font-size: 12.5px;
+    border: 1px dashed var(--line); border-radius: 11px;
+  }
+  .card {
+    padding: 11px 12px 10px;
+    background: linear-gradient(180deg, #1e212b 0%, #181b23 100%);
+    border: 1px solid #2b2f3d;
+    border-radius: 12px;
+    box-shadow: inset 0 1px 0 #ffffff09, 0 6px 16px #00000030;
+    transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
+  }
+  .card:hover {
+    transform: translateY(-1px);
+    border-color: #3b4155;
+    box-shadow: inset 0 1px 0 #ffffff0d, 0 10px 22px #00000042;
+  }
+  .card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .badge {
+    display: inline-block; padding: 2px 8px; border-radius: 999px;
+    font-size: 10.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase;
+  }
+  .badge.low { background: #6aa6ff16; color: #93bdff; border: 1px solid #6aa6ff30; }
+  .badge.medium { background: #f5a52416; color: #ffc568; border: 1px solid #f5a52430; }
+  .badge.high { background: #e5484d1c; color: #ff9296; border: 1px solid #e5484d3d; }
+  .card h3 { margin: 7px 0 0; font-size: 14.5px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
+  .prio-high h3 { color: #ffe4e5; }
+  .note { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .card-actions { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-top: 10px; }
+  .moves { display: flex; gap: 6px; }
+  .icon {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 27px; height: 27px; padding: 0;
+    border-radius: 8px; border: 1px solid #313647;
+    background: #1f222d; color: #c6cade;
+    font: inherit; font-size: 13px; line-height: 1; cursor: pointer;
+    transition: background .15s, border-color .15s, color .15s;
+  }
+  .icon:hover { background: #2a2e3c; border-color: #454b61; color: #fff; }
+  .icon.del:hover { background: #e5484d22; border-color: #8b3136; color: #ff9ea1; }
+  .icon:disabled { opacity: 0.28; cursor: default; pointer-events: none; }
+  .composer {
+    display: flex; flex-direction: column; gap: 7px;
+    margin-top: auto; padding-top: 11px; border-top: 1px dashed var(--line);
+  }
+  .composer input, .composer select {
+    width: 100%; padding: 8px 10px;
+    background: #0e1016; border: 1px solid #2a2e3c; border-radius: 9px;
+    color: var(--text); font: inherit; font-size: 13px;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  .composer input::placeholder { color: #676c81; }
+  .composer input:focus, .composer select:focus {
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px #e5484d2e;
+  }
+  .composer-row { display: flex; gap: 7px; }
+  .composer-row select { flex: 1 1 auto; min-width: 0; }
+  .add {
+    flex: 0 0 auto; padding: 8px 15px; border: 0; border-radius: 9px; cursor: pointer;
+    background: linear-gradient(180deg, var(--accent-2), var(--accent));
+    color: #fff; font: inherit; font-size: 13px; font-weight: 650;
+    box-shadow: 0 4px 12px #e5484d38, inset 0 1px 0 #ffffff33;
+    transition: filter .15s, transform .1s;
+  }
+  .add:hover { filter: brightness(1.08); }
+  .add:active { transform: translateY(1px); }
+  .add:disabled { opacity: 0.55; cursor: default; }
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+    max-width: min(92vw, 480px); padding: 11px 18px; border-radius: 12px;
+    background: #2a1417; border: 1px solid #74343a; color: #ffc0c3;
+    font-size: 13px; box-shadow: 0 12px 32px #00000066; z-index: 10;
+  }
+  .toast[hidden] { display: none; }
+  @media (max-width: 900px) {
+    .board { grid-template-columns: 1fr; }
+    body { padding: 24px 14px 56px; }
+  }
+</style>
+</head>
+<body>
+<main id="app">
+"###
+
+const PAGE_CLOSE: str = r###"
+</main>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<script>
+(() => {
+  const app = document.getElementById('app')
+  const toast = document.getElementById('toast')
+  let timer = 0
+  function say(message) {
+    toast.textContent = message
+    toast.hidden = false
+    clearTimeout(timer)
+    timer = setTimeout(() => { toast.hidden = true }, 3400)
+  }
+  document.addEventListener('submit', async (event) => {
+    const form = event.target.closest('form[data-board-form]')
+    if (!form) return
+    event.preventDefault()
+    const prompt = form.dataset.confirm
+    if (prompt && !confirm(prompt)) return
+    const button = form.querySelector('button[type=submit]')
+    if (button) button.disabled = true
+    try {
+      const res = await fetch(form.action, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        body: new URLSearchParams(new FormData(form)).toString(),
+      })
+      const text = await res.text()
+      if (!res.ok) {
+        say(text || 'Something went wrong.')
+        if (button) button.disabled = false
+        return
+      }
+      app.innerHTML = text
+    } catch (err) {
+      say('Network error. Is the Bloodboard server still running?')
+      if (button) button.disabled = false
+    }
+  })
+})()
+</script>
+</body>
+</html>
+"###
+
+@derive(sql.Row, std.Json)
+pub struct Card {
+    id: i64,
+    title: str,
+    note: str,
+    priority: i64,
+    col: i64,
+    ord: i64,
+}
+
+pub fn clamp_priority(n: i64) -> i64 {
+    if n < 0 { 0 } else if n > 2 { 2 } else { n }
+}
+
+pub fn clamp_col(n: i64) -> i64 {
+    if n < 0 { 0 } else if n > 2 { 2 } else { n }
+}
+
+pub fn parse_priority(raw: str) -> i64 {
+    let t: str = raw.trim()
+    if t.len() == 0 { return 1 }
+    let n: i64 = std.num.parse_i64(t) catch {
+        std.Malformed { .. } => return 1,
+        std.Overflow => return 1,
+    }
+    clamp_priority(n)
+}
+
+pub fn parse_col(raw: str) -> i64 {
+    let t: str = raw.trim()
+    if t.len() == 0 { return 0 }
+    let n: i64 = std.num.parse_i64(t) catch {
+        std.Malformed { .. } => return 0,
+        std.Overflow => return 0,
+    }
+    clamp_col(n)
+}
+
+pub fn parse_dir(raw: str) -> i64 {
+    let t: str = raw.trim()
+    if t.len() == 0 { return 0 }
+    let n: i64 = std.num.parse_i64(t) catch {
+        std.Malformed { .. } => return 0,
+        std.Overflow => return 0,
+    }
+    if n < 0 { -1 } else if n > 0 { 1 } else { 0 }
+}
+
+pub fn priority_label(p: i64) -> str {
+    match clamp_priority(p) {
+        2 => "High",
+        1 => "Medium",
+        _ => "Low",
+    }
+}
+
+pub fn priority_class(p: i64) -> str {
+    match clamp_priority(p) {
+        2 => "high",
+        1 => "medium",
+        _ => "low",
+    }
+}
+
+pub fn column_label(col: i64) -> str {
+    match clamp_col(col) {
+        0 => "Backlog",
+        1 => "In Progress",
+        _ => "Done",
+    }
+}
+
+pub fn routes() -> Vec<http.Endpoint> {
+    [
+        http.get_route("/"),
+        http.post_route("/cards"),
+        http.post_route("/cards/{id}/move"),
+        http.post_route("/cards/{id}/delete"),
+        http.post_route("/clear-done"),
+        http.get_route("/board"),
+        http.get_route("/api/cards"),
+    ]
+}
+
+pub fn init_db() needs { sql.Db } fails { sql.Error } {
+    sql.exec_script(SCHEMA_SQL)?
+}
+
+fn insert_card(title: str, note: str, priority: i64, col: i64, ord: i64)
+    needs { sql.Db }
+    fails { sql.Error }
+{
+    let _ = sql"INSERT INTO cards(title, note, priority, col, ord) VALUES($title, $note, $priority, $col, $ord)".exec()?
+}
+
+pub fn seed_examples() needs { sql.Db } fails { sql.Error } {
+    let existing: i64 = sql"SELECT count(*) FROM cards".scalar<i64>()?
+    if existing > 0 {
+        return
+    }
+    insert_card("Sketch the board layout", "Three columns, server-rendered cards, zero npm.", 0, 0, 1)?
+    insert_card("Wire up SQLite", "Cards live in board.db and survive restarts.", 1, 0, 2)?
+    insert_card("Build the HTTP layer", "http.App routes + form posts.", 2, 1, 1)?
+    insert_card("Try Blood", "Run: blood test, then blood run.", 1, 2, 1)?
+}
+
+fn list_cards() -> Vec<Card> needs { sql.Db } fails { sql.Error } {
+    sql"SELECT id, title, note, priority, col, ord FROM cards ORDER BY ord, id".query_as<Card>()?
+}
+
+fn create_card(title: str, note: str, priority: i64, col: i64) -> Card
+    needs { sql.Db }
+    fails { sql.Error }
+{
+    let next_ord: i64 = sql"SELECT COALESCE(MAX(ord), 0) + 1 FROM cards WHERE col = $col".scalar<i64>()?
+    sql"INSERT INTO cards(title, note, priority, col, ord) VALUES($title, $note, $priority, $col, $next_ord) RETURNING id, title, note, priority, col, ord".returning_one<Card>()?
+}
+
+fn render_card(mut b: http.HtmlBuf, move c: Card) {
+    let p: i64 = clamp_priority(c.priority)
+    b.raw(r#"<article class="card prio-"#)
+    b.raw(priority_class(p))
+    b.raw(r#"">"#)
+    b.raw(r#"<div class="card-top"><span class="badge "#)
+    b.raw(priority_class(p))
+    b.raw(r#"">"#)
+    b.text(priority_label(p))
+    b.raw("</span>")
+    b.raw(r#"<form data-board-form method="post" data-confirm="Delete this card?""#)
+    let _ = b.attr("action", "/cards/${c.id}/delete")
+    b.raw(r#"><button type="submit" class="icon del" aria-label="Delete card" title="Delete">&times;</button></form>"#)
+    b.raw("</div><h3>")
+    b.text(c.title)
+    b.raw("</h3>")
+    if c.note.len() > 0 {
+        b.raw(r#"<p class="note">"#)
+        b.text(c.note)
+        b.raw("</p>")
+    }
+    b.raw(r#"<div class="card-actions"><div class="moves">"#)
+    b.raw(r#"<form data-board-form method="post""#)
+    let _ = b.attr("action", "/cards/${c.id}/move")
+    b.raw(r#"><input type="hidden" name="dir" value="-1"><button type="submit" class="icon" aria-label="Move card left" title="Move left""#)
+    if c.col <= 0 { b.raw(" disabled") }
+    b.raw(">&larr;</button></form>")
+    b.raw(r#"<form data-board-form method="post""#)
+    let _ = b.attr("action", "/cards/${c.id}/move")
+    b.raw(r#"><input type="hidden" name="dir" value="1"><button type="submit" class="icon" aria-label="Move card right" title="Move right""#)
+    if c.col >= 2 { b.raw(" disabled") }
+    b.raw(">&rarr;</button></form>")
+    b.raw("</div></div></article>")
+}
+
+fn render_column(mut b: http.HtmlBuf, col: i64, move items: Vec<Card>) {
+    let c: i64 = clamp_col(col)
+    b.raw(r#"<div class="column col-"#)
+    b.i64(c)
+    b.raw(r#"">"#)
+    b.raw(r#"<div class="col-head"><h2>"#)
+    b.text(column_label(c))
+    b.raw(r#"</h2><span class="count">"#)
+    b.u64(items.len())
+    b.raw("</span></div>")
+    b.raw(r#"<div class="cards">"#)
+    if items.is_empty() {
+        b.raw(r#"<p class="empty">No cards yet</p>"#)
+    } else {
+        for item in move items {
+            render_card(mut b, move item)
+        }
+    }
+    b.raw("</div>")
+    b.raw(r#"<form class="composer" data-board-form method="post" action="/cards">"#)
+    b.raw(r#"<input type="hidden" name="col" value=""#)
+    b.i64(c)
+    b.raw(r#"">"#)
+    b.raw(r#"<input name="title" required maxlength="120" placeholder="Add a task&hellip;" autocomplete="off" aria-label="Card title">"#)
+    b.raw(r#"<input name="note" maxlength="300" placeholder="Details (optional)" autocomplete="off" aria-label="Card details">"#)
+    b.raw(r#"<div class="composer-row"><select name="priority" aria-label="Priority">"#)
+    b.raw(r#"<option value="0">Low</option><option value="1" selected>Medium</option><option value="2">High</option>"#)
+    b.raw(r#"</select><button class="add" type="submit">Add card</button></div></form>"#)
+    b.raw("</div>")
+}
+
+fn render_app() -> http.SafeHtml needs { sql.Db } fails { sql.Error } {
+    let cards: Vec<Card> = list_cards()?
+    let backlog: Vec<Card> = Vec.with_capacity(cards.len())
+    let doing: Vec<Card> = Vec.with_capacity(cards.len())
+    let finished: Vec<Card> = Vec.with_capacity(cards.len())
+    for c in move cards {
+        if c.col <= 0 {
+            backlog.push(move c)
+        } else if c.col == 1 {
+            doing.push(move c)
+        } else {
+            finished.push(move c)
+        }
+    }
+    let total: u64 = backlog.len() + doing.len() + finished.len()
+    let done_count: u64 = finished.len()
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(total * 520 + 1200)
+    b.raw(r#"<header class="top"><div class="brand"><span class="mark" aria-hidden="true"></span><div><h1>Bloodboard</h1><p class="sub">a tiny kanban board compiled from Blood &middot; HTTP + SQLite</p></div></div><div class="stats">"#)
+    b.raw(r#"<span class="stat"><strong>"#)
+    b.u64(total)
+    b.raw("</strong> cards</span>")
+    b.raw(r#"<span class="stat"><strong>"#)
+    b.u64(done_count)
+    b.raw("</strong> done</span>")
+    if done_count > 0 {
+        b.raw(r#"<form data-board-form method="post" action="/clear-done" data-confirm="Remove all cards in Done?"><button type="submit" class="ghost">Clear done</button></form>"#)
+    }
+    b.raw("</div></header>")
+    b.raw(r#"<section class="board" aria-label="Task board">"#)
+    render_column(mut b, 0, move backlog)
+    render_column(mut b, 1, move doing)
+    render_column(mut b, 2, move finished)
+    b.raw("</section>")
+    b.finish()
+}
+
+fn render_page() -> http.Response needs { sql.Db } fails { sql.Error } {
+    let b: http.HtmlBuf = http.HtmlBuf.with_capacity(14_000)
+    b.raw(PAGE_OPEN)
+    b.safe(render_app()?)
+    b.raw(PAGE_CLOSE)
+    http.Response.html(200, move b.finish())
+}
+
+fn board_response() -> http.Response needs { sql.Db } fails { sql.Error } {
+    http.Response.html(200, render_app()?)
+}
+
+fn parse_form(req: http.Request) -> Option<Vec<(str, str)>> {
+    let body: str = std.bytes.to_str(req.body_bytes()) catch {
+        std.Malformed { .. } => return .None,
+    }
+    .Some(http.Form.parse(body))
+}
+
+fn parse_id(req: http.Request) -> Option<i64> {
+    let .Some(val) = req.param(0u64) else { return .None }
+    if val.len() == 0 {
+        return .None
+    }
+    for i in 0..val.len() {
+        let ch: u8 = val.byte(i)
+        if ch < '0' || ch > '9' {
+            return .None
+        }
+    }
+    let raw: u64 = std.num.parse_u64(val) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow => return .None,
+    }
+    if raw > std.i64.MAX.to_u64() {
+        return .None
+    }
+    .Some(raw.to_i64())
+}
+
+fn handle_create(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let .Some(pairs) = parse_form(req) else {
+        return http.Response.text(400, move "Invalid form submission.")
+    }
+    let raw_title: str = http.Form.get_cloned(pairs, "title") ?? ""
+    let title: str = raw_title.trim()
+    if title.is_empty() {
+        return http.Response.text(422, move "A card needs a title.")
+    }
+    if title.len() > 120 {
+        return http.Response.text(422, move "Keep the title under 120 characters.")
+    }
+    let raw_note: str = http.Form.get_cloned(pairs, "note") ?? ""
+    let note: str = raw_note.trim()
+    if note.len() > 300 {
+        return http.Response.text(422, move "Keep the details under 300 characters.")
+    }
+    let priority: i64 = parse_priority(http.Form.get_cloned(pairs, "priority") ?? "1")
+    let col: i64 = parse_col(http.Form.get_cloned(pairs, "col") ?? "0")
+    let _ = create_card(title, note, priority, col)?
+    board_response()?
+}
+
+fn handle_move(req: http.Request, id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let dir: i64 = 0
+    if parse_form(req) is .Some(pairs) {
+        dir = parse_dir(http.Form.get_cloned(pairs, "dir") ?? "0")
+    }
+    if dir == 0 {
+        return board_response()?
+    }
+    let changed: i64 = sql"UPDATE cards SET col = MAX(0, MIN(2, col + $dir)) WHERE id = $id".exec()?
+    if changed == 0 {
+        return http.Response.text(404, move "That card no longer exists.")
+    }
+    board_response()?
+}
+
+fn handle_delete(id: i64) -> http.Response needs { sql.Db } fails { sql.Error } {
+    let deleted: i64 = sql"DELETE FROM cards WHERE id = $id".exec()?
+    if deleted == 0 {
+        return http.Response.text(404, move "That card no longer exists.")
+    }
+    board_response()?
+}
+
+fn handle_clear_done() -> http.Response needs { sql.Db } fails { sql.Error } {
+    let _ = sql"DELETE FROM cards WHERE col = 2".exec()?
+    board_response()?
+}
+
+fn dispatch_inner(req: http.Request) -> http.Response needs { sql.Db } fails { sql.Error } {
+    match req.route_id() {
+        0u32 => render_page()?,
+        1u32 => handle_create(req)?,
+        2u32 => {
+            let .Some(id) = parse_id(req) else { return http.Response.text(400, move "Invalid card id.") }
+            handle_move(req, id)?
+        },
+        3u32 => {
+            let .Some(id) = parse_id(req) else { return http.Response.text(400, move "Invalid card id.") }
+            handle_delete(id)?
+        },
+        4u32 => handle_clear_done()?,
+        5u32 => board_response()?,
+        6u32 => http.Response.json(200, list_cards()?),
+        _ => http.Response.text(404, move "Not found."),
+    }
+}
+
+pub layer BoardApp: http.App needs { sql.Db } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        let rts: Vec<http.Endpoint> = routes()
+        for i in 0..rts.len() {
+            b.add_endpoint(rts[i], i.to_u32())?
+        }
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(res) {
+            return res
+        }
+        let ans: http.Response = try {
+            dispatch_inner(req)?
+        } catch {
+            err => http.Response.text(500, "Server error: ${std.text.show(err)}"),
+        }
+        ans
+    }
+}
+
+pub fn parse_port(raw: str, fallback: u16) -> u16 {
+    let t: str = raw.trim()
+    if t.is_empty() { return fallback }
+    let n: u64 = std.num.parse_u64(t) catch {
+        std.Malformed { .. } => return fallback,
+        std.Overflow => return fallback,
+    }
+    if n == 0 || n > 65535 { fallback } else { n.to_u16() }
+}
+
+pub fn serve_options(addr: u32) -> http.ServeOptions {
+    http.ServeOptions { addr }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let code: u8 = try {
+            let port: u16 = parse_port(std.sys.Env.var("PORT") ?? "", 8787)
+            let db_path: str = std.sys.Env.var("BOARD_DB") ?? "board.db"
+            let loopback: bool = (std.sys.Env.var("HOST") ?? "") == "127.0.0.1"
+            let addr: u32 = if loopback { http.LOOPBACK } else { http.ANY_ADDR }
+            std.sys.Stdio.eprintln("Bloodboard starting on port ${port} (db: ${db_path})")
+            provide { sql.sqlite.Open(db_path, .{}) } {
+                init_db()?
+                seed_examples()?
+                provide { BoardApp } {
+                    try {
+                        http.serve_with(port, serve_options(addr), { _ms => http.TickAction.Continue })?
+                        0u8
+                    } catch {
+                        std.sys.IoError { .. } => {
+                            std.sys.Stdio.eprintln("error: failed to serve HTTP")
+                            1u8
+                        }
+                        err => {
+                            std.sys.Stdio.eprintln("error: invalid HTTP routes: ${std.text.show(err)}")
+                            1u8
+                        }
+                    }
+                }
+            }
+        } catch {
+            err => {
+                std.sys.Stdio.eprintln("error: ${std.text.show(err)}")
+                1u8
+            }
+        }
+        code
+    }
+}

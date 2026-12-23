@@ -1,0 +1,6 @@
+/bloodboard
+/board.db
+/board.db-shm
+/board.db-wal
+/server.log
+.blood/

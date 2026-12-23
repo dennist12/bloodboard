@@ -1,0 +1,119 @@
+/// Offline unit tests for Bloodboard over sql.sqlite.Memory and HTTP/1.1 wire bytes.
+namespace bloodboard
+
+fn parse_wire_request(method: str, target: str, extra_headers: str, body: str) -> Option<http.Request> {
+    let raw: str = std.text.with_capacity(body.len() + 256)
+    raw.push("$method $target HTTP/1.1\r\nHost: localhost:8787\r\n")
+    raw.push(extra_headers)
+    if body.len() > 0 {
+        raw.push("Content-Length: ${body.len()}\r\n")
+    }
+    raw.push("\r\n")
+    raw.push(body)
+    let rx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(raw.len())
+    rx.push_str(raw)
+    let scan: u64 = 0
+    let parsed: http.Parsed = http.next_request(rx.view_of(), mut scan, 65_536)
+    match parsed {
+        .Whole { req } => .Some(http.Request.from_wire(req, move rx)),
+        .More | .Refused { .. } => .None,
+    }
+}
+
+fn send_raw(rts: http.Router, method: str, target: str, extra_headers: str, body: str) -> str
+    needs { http.App }
+{
+    let tx: std.bytes.Bytes = std.bytes.Bytes.with_capacity(512)
+    let date: [u8; 0] = b""
+    match parse_wire_request(method, target, extra_headers, body) {
+        .Some(app_req) => {
+            let req_mut: http.Request = app_req
+            let _ = http.response_service(rts, mut req_mut, date, mut tx)
+        }
+        .None => (),
+    }
+    std.bytes.to_str(tx.view_of()) ?? ""
+}
+
+fn body_of(resp: str) -> str fails { std.NotFound } {
+    std.text.split_once(resp, "\r\n\r\n")?.after
+}
+
+test "priority, column and direction helpers clamp and default" {
+    assert clamp_priority(-5) == 0 && clamp_priority(9) == 2 && clamp_priority(1) == 1
+    assert parse_priority("") == 1 && parse_priority("x") == 1
+    assert parse_priority("2") == 2 && parse_priority(" 0 ") == 0
+    assert parse_priority("9") == 2 && parse_priority("-1") == 0
+    assert parse_col("") == 0 && parse_col("1") == 1
+    assert parse_col("7") == 2 && parse_col("nope") == 0
+    assert parse_dir("1") == 1 && parse_dir("-9") == -1
+    assert parse_dir("0") == 0 && parse_dir("bad") == 0
+    assert priority_label(2) == "High" && priority_label(1) == "Medium"
+    assert priority_label(0) == "Low" && priority_label(99) == "High"
+    assert priority_class(0) == "low" && priority_class(1) == "medium" && priority_class(2) == "high"
+    assert column_label(0) == "Backlog" && column_label(1) == "In Progress"
+    assert column_label(2) == "Done" && column_label(42) == "Done"
+    assert parse_port("", 8787) == 8787 && parse_port(" 8080 ", 8787) == 8080
+    assert parse_port("0", 8787) == 8787 && parse_port("65535", 8787) == 65535
+    assert parse_port("65536", 8787) == 8787 && parse_port("abc", 8787) == 8787
+    assert parse_port("10000", 8787) == 10000
+}
+
+test "seeds a fresh board exactly once" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        init_db()?
+        seed_examples()?
+        assert list_cards()?.len() == 4
+        seed_examples()?
+        assert list_cards()?.len() == 4
+    }
+}
+
+test "creates, escapes, moves, clears and deletes cards over HTTP" {
+    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+        let rts: http.Router = http.Router.compile(routes().view_of())?
+        init_db()?
+        provide { BoardApp } {
+            let empty: str = send_raw(rts, "GET", "/", "", "")
+            assert empty.starts_with("HTTP/1.1 200 OK\r\n")
+            assert body_of(empty)?.contains("No cards yet")
+            assert body_of(empty)?.contains("Bloodboard")
+
+            let form_head: str = "Content-Type: application/x-www-form-urlencoded\r\n"
+            let created: str = send_raw(rts, "POST", "/cards", form_head, "title=%3Cscript%3Ealert(1)%3C%2Fscript%3E&note=Ship+it&priority=2&col=0")
+            assert created.starts_with("HTTP/1.1 200 OK\r\n")
+            let page: str = body_of(created)?
+            assert page.contains("&lt;script&gt;alert(1)&lt;/script&gt;")
+            assert !page.contains("<script>alert(1)</script>")
+            assert page.contains("High")
+            assert page.contains("Ship it")
+            assert !page.contains(">action=")
+            assert page.contains(r#"<form data-board-form method="post" action="/cards/1/move">"#)
+
+            let rejected: str = send_raw(rts, "POST", "/cards", form_head, "title=+++&col=0")
+            assert rejected.starts_with("HTTP/1.1 422")
+            assert body_of(rejected)? == "A card needs a title."
+
+            let api: str = send_raw(rts, "GET", "/api/cards", "", "")
+            let cards: Vec<Card> = std.json.decode<Vec<Card>>(body_of(api)?)?
+            assert cards.len() == 1
+            assert cards[0].title == "<script>alert(1)</script>"
+            assert cards[0].priority == 2 && cards[0].col == 0 && cards[0].note == "Ship it"
+
+            let _ = send_raw(rts, "POST", "/cards/1/move", form_head, "dir=1")
+            let _ = send_raw(rts, "POST", "/cards/1/move", form_head, "dir=1")
+            let _ = send_raw(rts, "POST", "/cards/1/move", form_head, "dir=1")
+            let moved: Vec<Card> = std.json.decode<Vec<Card>>(body_of(send_raw(rts, "GET", "/api/cards", "", ""))?)?
+            assert moved.len() == 1 && moved[0].col == 2
+
+            let cleared: str = send_raw(rts, "POST", "/clear-done", "", "")
+            assert cleared.starts_with("HTTP/1.1 200 OK\r\n")
+            assert body_of(cleared)?.contains("No cards yet")
+            let after_clear: Vec<Card> = std.json.decode<Vec<Card>>(body_of(send_raw(rts, "GET", "/api/cards", "", ""))?)?
+            assert after_clear.len() == 0
+
+            let gone: str = send_raw(rts, "POST", "/cards/99/delete", "", "")
+            assert gone.starts_with("HTTP/1.1 404")
+        }
+    }
+}
