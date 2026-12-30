@@ -32,7 +32,7 @@ http://localhost:8787); `stop-bloodboard.cmd` stops Bloodboard and shuts WSL dow
 Bloodboard auto-starts with WSL via the user systemd unit. Full step-by-step setup,
 auto-start, configuration, rebuild and troubleshooting: **[SETUP.md](SETUP.md)**.
 
-Manual (Linux / WSL): needs Blood 0.0.19 and Clang 16+ (`$BLOOD_CC` may point at a clang wrapper).
+Manual (Linux / WSL): needs Blood 0.0.28 and Clang 16+ (`$BLOOD_CC` may point at a clang wrapper).
 
 ```sh
 # install Blood once (Linux x86-64 / macOS arm64):
