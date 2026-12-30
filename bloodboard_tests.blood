@@ -60,7 +60,7 @@ test "priority, column and direction helpers clamp and default" {
 }
 
 test "seeds a fresh board exactly once" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         init_db()?
         seed_examples()?
         assert list_cards()?.len() == 4
@@ -70,7 +70,7 @@ test "seeds a fresh board exactly once" {
 }
 
 test "creates, escapes, moves, clears and deletes cards over HTTP" {
-    provide { std.sys.Clock.Fixed, sql.sqlite.Memory } {
+    provide { std.sys.Clock.Fixed, std.sys.Random.Fixed, sql.sqlite.Memory } {
         let rts: http.Router = http.Router.compile(routes().view_of())?
         init_db()?
         provide { BoardApp } {

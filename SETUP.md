@@ -32,13 +32,13 @@ wsl -l -v        # Ubuntu-26.04 should be Version 2
 
 ## 2. Install a Blood toolchain inside WSL
 
-Open Ubuntu (or run `wsl` from Windows) and install Blood 0.0.19:
+Open Ubuntu (or run `wsl` from Windows) and install Blood 0.0.28:
 
 ```bash
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
 sh install.sh
 export PATH="$HOME/.blood/bin:$PATH"
-blood --version     # blood 0.0.19
+blood --version     # blood 0.0.28
 echo 'export PATH="$HOME/.blood/bin:$PATH"' >> ~/.bashrc
 ```
 
